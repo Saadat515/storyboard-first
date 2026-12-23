@@ -1,0 +1,46 @@
+---
+name: storyboard-first
+description: Before any edit, propose a content-based color palette and show a shot-by-shot storyboard for approval, so the user can change shots, order, text and palette before production begins. Use whenever raw footage or a text script arrives and an edit, reel or motion piece is about to be made.
+---
+
+# Storyboard First
+
+## The gate
+
+- Never go straight from raw footage or a text script to the final edit. First propose the palette and show the storyboard, then wait for the user's approval or changes. Production starts only after the storyboard is locked.
+
+- Treat the storyboard as a contract. Shot order, framing, on-screen text, palette and timing decided here are what the edit must honour. Changes after lock are versioned, never silent.
+
+## Read the material
+
+- Identify what arrived: raw footage, stills, a text script, a reference reel, or a mix. Extract frames and measure palettes from footage with the Master Graphic Designer scripts before proposing anything.
+
+- Read the content for feeling before color. Name the emotion, audience, platform, format and exact size. A palette proposed without these is decoration.
+
+## Propose the palette
+
+- Read [palette proposal](references/palette-proposal.md) before suggesting colors.
+
+- Offer two or three palette directions maximum, each with measured or named hex values, shares, accent logic, typography pairing and the feeling it creates. Recommend one and say why it fits this content.
+
+- Ground the proposal in the material: colors already present in footage, the subject's world, the brand, and the named style if the user gave one.
+
+- Show swatches, not adjectives. Generate a palette board with `python3 scripts/palette_board.py <palette.json> <output.jpg>`.
+
+## Show the storyboard
+
+- Read [storyboard method](references/storyboard-method.md) before breaking a script or footage into shots.
+
+- Break the material into shots by beats: one idea per shot, hook first, closing line last, each shot with framing, camera, action, on-screen text, duration in frames and seconds, and sound cue.
+
+- Generate a visual storyboard sheet with `python3 scripts/storyboard_sheet.py <storyboard.json> <output.jpg>` using reference stills when they exist and labelled panels when they do not.
+
+- Present palette options and storyboard together, with the decisions the user owns clearly marked: palette choice, shot order, any shot to cut, add or reshoot, text changes, ending.
+
+## Lock and hand over
+
+- When the user approves, lock the storyboard as version one and carry its shot list, palette and timing into the edit, the manifest and the sound cue sheet unchanged.
+
+- When the user changes something, revise the storyboard and show only the changed panels plus the new total duration. Never restart the whole board for a small change.
+
+- Keep rejected palette directions and cut shots in the project notes. A rejected direction is information for the next piece.
