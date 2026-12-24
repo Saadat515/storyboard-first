@@ -56,7 +56,9 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storyboard approval</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+body{font-family:Vazirmatn,Tahoma,system-ui,sans-serif;margin:0;background:#111;color:#eee}
+.rtl{direction:rtl;text-align:right;font-family:Vazirmatn,Tahoma,system-ui,sans-serif}
+.wrap{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
 .sub{color:#aaa;font-size:14px}
 .palette{display:flex;gap:16px;flex-wrap:wrap;padding:0 24px 8px}
@@ -72,8 +74,9 @@ header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
 .placeholder{aspect-ratio:4/5;display:flex;align-items:center;justify-content:center;color:#888}
 .body{padding:14px}
 .meta{font-size:13px;color:#aaa}
-.action{margin:8px 0;font-size:14px}
-.text{font-size:13px;color:#ffb59d}
+.action{margin:8px 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
+.text{font-size:13px;color:#ffb59d;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
+.card strong,.meta,.direction strong,.hexes{overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 label.approve{display:flex;gap:8px;align-items:center;margin:12px 0 8px;font-size:15px;cursor:pointer}
 input[type=checkbox]{width:20px;height:20px;accent-color:#3fae5a}
 textarea{width:100%;box-sizing:border-box;min-height:64px;border-radius:10px;border:1px solid #444;background:#111;color:#eee;padding:10px;font:inherit;font-size:14px}
@@ -107,19 +110,26 @@ button.secondary{background:#333}
 </footer>
 <div id="handoff" style="display:none;padding:0 24px 90px">
 <p><strong>Storyboard locked.</strong> This page cannot reach the model by itself, so paste the text below back into your chat with the model. It tells the model to start production with your changes applied.</p>
-<textarea id="handoff-text" style="min-height:180px" readonly></textarea>
+<textarea id="handoff-text" dir="auto" style="min-height:180px" readonly></textarea>
 </div>
 <script>
 const data = __DATA__;
 let selectedPalette = null;
-document.getElementById('title').textContent = data.title || 'Storyboard';
+const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+function isRTL(s) { return RTL_RE.test(String(s || '')); }
+function dirAttrs(s) { return isRTL(s) ? ' dir="rtl" lang="fa" class="rtl wrap"' : ' dir="ltr" class="wrap"'; }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const titleEl = document.getElementById('title');
+titleEl.textContent = data.title || 'Storyboard';
+if (isRTL(data.title)) { titleEl.dir = 'rtl'; titleEl.lang = 'fa'; titleEl.classList.add('rtl'); }
+titleEl.classList.add('wrap');
 const paletteEl = document.getElementById('palette');
 (data.palette_directions || []).forEach((d, i) => {
   const el = document.createElement('div');
   el.className = 'direction';
-  el.innerHTML = `<strong>${d.name}</strong><div class="meta">${d.feeling || ''}</div>` +
-    `<div class="swatches">${d.colors.map(c => `<div style="background:${c.hex};width:${c.share || 10}%"></div>`).join('')}</div>` +
-    `<div class="hexes">${d.colors.map(c => `${c.hex} ${c.role || ''}`).join('<br>')}</div>`;
+  el.innerHTML = `<strong${dirAttrs(d.name)}>${esc(d.name)}</strong><div class="meta"${isRTL(d.feeling) ? ' dir="rtl" lang="fa"' : ''} style="${isRTL(d.feeling) ? 'text-align:right' : ''}">${esc(d.feeling || '')}</div>` +
+    `<div class="swatches">${d.colors.map(c => `<div style="background:${esc(c.hex)};width:${c.share || 10}%"></div>`).join('')}</div>` +
+    `<div class="hexes">${d.colors.map(c => `<span dir="ltr">${esc(c.hex)}</span> <span${dirAttrs(c.role)}>${esc(c.role || '')}</span>`).join('<br>')}</div>`;
   el.onclick = () => {
     selectedPalette = d.name + ': ' + d.colors.map(c => c.hex).join(', ');
     document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
@@ -197,12 +207,12 @@ data.shots.forEach((shot, i) => {
   const card = document.createElement('div');
   card.className = 'card';
   card.innerHTML =
-    (shot.src ? `<img src="${shot.src}">` : `<div class="placeholder">${shot.name}</div>`) +
-    `<div class="body"><strong>${i + 1}. ${shot.name}</strong> <span class="meta">${shot.time || ''}</span>` +
-    `<div class="action">${shot.action || ''}</div>` +
-    `<div class="text">${shot.text ? 'TEXT: ' + shot.text : 'no text'}</div>` +
+    (shot.src ? `<img src="${shot.src}">` : `<div class="placeholder wrap"${isRTL(shot.name) ? ' dir="rtl" lang="fa"' : ''}>${esc(shot.name)}</div>`) +
+    `<div class="body"><strong${dirAttrs(shot.name)}>${i + 1}. ${esc(shot.name)}</strong> <span class="meta" dir="ltr">${esc(shot.time || '')}</span>` +
+    `<div class="action"${isRTL(shot.action) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(shot.action) ? 'text-align:right' : ''}">${esc(shot.action || '')}</div>` +
+    `<div class="text"${isRTL(shot.text) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(shot.text) ? 'text-align:right' : ''}">${shot.text ? 'TEXT: ' + esc(shot.text) : 'no text'}</div>` +
     `<label class="approve"><input type="checkbox" data-i="${i}"> Approve this shot</label>` +
-    `<textarea data-i="${i}" placeholder="Change for this shot: framing, text, order, cut it..."></textarea></div>`;
+    `<textarea data-i="${i}" dir="auto" placeholder="Change for this shot: framing, text, order, cut it..."></textarea></div>`;
   grid.appendChild(card);
 });
 function decisions() {

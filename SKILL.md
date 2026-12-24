@@ -15,6 +15,10 @@ description: Before any edit, propose a content-based color palette and show a s
 
 - Identify what arrived: raw footage, stills, a text script, a reference reel, or a mix. Extract frames and measure palettes from footage with the Master Graphic Designer scripts before proposing anything.
 
+- Talking footage gets transcribed before any shot breakdown. Read [transcription](references/transcription.md): the tested route is sherpa-onnx with the Whisper turbo model, language `fa` for Persian/Dari, producing timed segments that set shot boundaries, hook choice and on-screen text.
+
+- A reference reel gets measured, not just looked at. Run `python3 scripts/motion_measure.py <reference.mp4>` to estimate cut points, where movement starts and stops, and the easing shape of each move, then match those timings in the storyboard instead of copying frames alone.
+
 - Read the content for feeling before color. Name the emotion, audience, platform, format and exact size. A palette proposed without these is decoration.
 
 ## Propose the palette
@@ -36,6 +40,8 @@ description: Before any edit, propose a content-based color palette and show a s
 - Generate a visual storyboard sheet with `python3 scripts/storyboard_sheet.py <storyboard.json> <output.jpg>` using reference stills when they exist and labelled panels when they do not.
 
 - Prefer the interactive approval page: `python3 scripts/storyboard_interactive.py <storyboard.json> <output.html>`. It shows palette directions as selectable swatch cards and every shot with an approve checkbox and a change-notes box under that shot, saves decisions in the browser, and exports them as JSON. The user ticks, writes changes per shot, exports, and hands the JSON back; read it and revise exactly the shots that carry notes.
+
+- Persian and Arabic text renders right-to-left with a Persian-capable font (Vazirmatn, Tahoma fallback) in the interactive page, and the sheet/palette scripts draw it right-aligned with the same font preference. Long action and text lines wrap in full; a truncated line on a panel is a bug, never a style.
 
 - Present palette options and storyboard together, with the decisions the user owns clearly marked: palette choice, shot order, any shot to cut, add or reshoot, text changes, ending.
 
