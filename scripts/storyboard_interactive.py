@@ -84,6 +84,21 @@ button.secondary{background:#333}
 </style></head><body>
 <header><h1 id="title"></h1><div class="sub">Pick a palette, approve each shot or write the change under it, then export your decisions.</div></header>
 <div class="palette" id="palette"></div>
+<div style="padding:0 24px 8px">
+<div class="direction" id="custom-direction">
+<strong>Your own palette</strong>
+<div class="meta">Add hex codes, or upload a reference image and its colors are extracted.</div>
+<div class="swatches" id="custom-swatches"></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+<input id="hex-input" placeholder="#B3543F" style="background:#111;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;width:110px">
+<input type="color" id="color-input" value="#b3543f" style="width:44px;height:38px;border:0;background:none">
+<button class="secondary" id="add-hex" style="padding:9px 16px">Add color</button>
+<label style="background:#333;border-radius:999px;padding:9px 16px;cursor:pointer;font-size:14px">Upload image<input type="file" id="image-input" accept="image/*" style="display:none"></label>
+<button class="secondary" id="clear-custom" style="padding:9px 16px">Clear</button>
+</div>
+<div class="hexes" id="custom-hexes"></div>
+</div>
+</div>
 <div class="grid" id="grid"></div>
 <footer>
 <button id="final">Final approval — start production</button>
@@ -106,13 +121,77 @@ const paletteEl = document.getElementById('palette');
     `<div class="swatches">${d.colors.map(c => `<div style="background:${c.hex};width:${c.share || 10}%"></div>`).join('')}</div>` +
     `<div class="hexes">${d.colors.map(c => `${c.hex} ${c.role || ''}`).join('<br>')}</div>`;
   el.onclick = () => {
-    selectedPalette = d.name;
+    selectedPalette = d.name + ': ' + d.colors.map(c => c.hex).join(', ');
     document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
     el.classList.add('selected');
     save();
   };
   paletteEl.appendChild(el);
 });
+let customColors = [];
+function renderCustom() {
+  const share = customColors.length ? 100 / customColors.length : 0;
+  document.getElementById('custom-swatches').innerHTML =
+    customColors.map(h => `<div style="background:${h};width:${share}%"></div>`).join('');
+  document.getElementById('custom-hexes').innerHTML = customColors.join('<br>');
+  if (customColors.length) {
+    selectedPalette = 'Custom: ' + customColors.join(', ');
+    document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
+    document.getElementById('custom-direction').classList.add('selected');
+  }
+  save();
+}
+function addCustom(hex) {
+  hex = hex.trim().toUpperCase();
+  if (!hex.startsWith('#')) hex = '#' + hex;
+  if (!/^#[0-9A-F]{6}$/.test(hex)) {
+    document.getElementById('status').textContent = 'Enter a hex code like #B3543F.';
+    return;
+  }
+  if (!customColors.includes(hex)) customColors.push(hex);
+  renderCustom();
+}
+document.getElementById('add-hex').onclick = () => {
+  const input = document.getElementById('hex-input');
+  addCustom(input.value || document.getElementById('color-input').value);
+  input.value = '';
+};
+document.getElementById('hex-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('add-hex').click();
+});
+document.getElementById('clear-custom').onclick = () => {
+  customColors = [];
+  if (selectedPalette && selectedPalette.startsWith('Custom:')) selectedPalette = null;
+  document.getElementById('custom-direction').classList.remove('selected');
+  renderCustom();
+};
+document.getElementById('image-input').onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    const size = 80;
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, size, size);
+    const pixels = ctx.getImageData(0, 0, size, size).data;
+    const buckets = {};
+    for (let i = 0; i < pixels.length; i += 16) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      const key = [r >> 5, g >> 5, b >> 5].join(',');
+      buckets[key] = buckets[key] || {n: 0, r: 0, g: 0, b: 0};
+      buckets[key].n++; buckets[key].r += r; buckets[key].g += g; buckets[key].b += b;
+    }
+    customColors = Object.values(buckets).sort((a, b) => b.n - a.n).slice(0, 6)
+      .map(v => '#' + [v.r, v.g, v.b].map(x =>
+        Math.round(x / v.n).toString(16).padStart(2, '0')).join('').toUpperCase());
+    renderCustom();
+    document.getElementById('status').textContent =
+      'Palette extracted from your image: ' + customColors.join(', ');
+  };
+  img.src = URL.createObjectURL(file);
+};
 const grid = document.getElementById('grid');
 data.shots.forEach((shot, i) => {
   const card = document.createElement('div');
@@ -155,8 +234,13 @@ try {
   if (saved && saved.title === data.title) {
     selectedPalette = saved.palette;
     document.querySelectorAll('.direction').forEach((el, i) => {
-      if ((data.palette_directions || [])[i]?.name === selectedPalette) el.classList.add('selected');
+      const name = (data.palette_directions || [])[i]?.name;
+      if (name && selectedPalette && selectedPalette.startsWith(name)) el.classList.add('selected');
     });
+    if (selectedPalette && selectedPalette.startsWith('Custom:')) {
+      customColors = selectedPalette.slice(7).split(',').map(s => s.trim()).filter(Boolean);
+      renderCustom();
+    }
     saved.shots.forEach((s, i) => {
       const box = document.querySelector(`input[data-i="${i}"]`);
       const note = document.querySelector(`textarea[data-i="${i}"]`);
