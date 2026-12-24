@@ -35,6 +35,8 @@ description: Before any edit, propose a content-based color palette and show a s
 
 - Generate a visual storyboard sheet with `python3 scripts/storyboard_sheet.py <storyboard.json> <output.jpg>` using reference stills when they exist and labelled panels when they do not.
 
+- Prefer the interactive approval page: `python3 scripts/storyboard_interactive.py <storyboard.json> <output.html>`. It shows palette directions as selectable swatch cards and every shot with an approve checkbox and a change-notes box under that shot, saves decisions in the browser, and exports them as JSON. The user ticks, writes changes per shot, exports, and hands the JSON back; read it and revise exactly the shots that carry notes.
+
 - Present palette options and storyboard together, with the decisions the user owns clearly marked: palette choice, shot order, any shot to cut, add or reshoot, text changes, ending.
 
 ## Lock and hand over

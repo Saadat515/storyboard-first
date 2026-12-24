@@ -10,6 +10,7 @@ First propose a content-based color palette and show a shot-by-shot storyboard. 
 - `references/storyboard-method.md` — breaking material into shots, what each panel carries, timing, the approval conversation.
 - `scripts/palette_board.py` — renders palette swatch boards for approval.
 - `scripts/storyboard_sheet.py` — renders a visual storyboard sheet from shot data and reference stills.
+- `scripts/storyboard_interactive.py` — generates an interactive approval page: selectable palette cards, an approve checkbox and a change-notes box under every shot, decisions exported as JSON.
 
 ## Install
 ```bash
