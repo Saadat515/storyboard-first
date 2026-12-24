@@ -86,10 +86,14 @@ button.secondary{background:#333}
 <div class="palette" id="palette"></div>
 <div class="grid" id="grid"></div>
 <footer>
-<button id="export">Export decisions (JSON)</button>
-<button class="secondary" id="copy">Copy decisions</button>
+<button id="final">Final approval — start production</button>
+<button class="secondary" id="export">Export decisions (JSON)</button>
 <span id="status"></span>
 </footer>
+<div id="handoff" style="display:none;padding:0 24px 90px">
+<p><strong>Storyboard locked.</strong> This page cannot reach the model by itself, so paste the text below back into your chat with the model. It tells the model to start production with your changes applied.</p>
+<textarea id="handoff-text" style="min-height:180px" readonly></textarea>
+</div>
 <script>
 const data = __DATA__;
 let selectedPalette = null;
@@ -169,9 +173,29 @@ document.getElementById('export').onclick = () => {
   a.download = 'storyboard-decisions.json';
   a.click();
 };
-document.getElementById('copy').onclick = async () => {
-  await navigator.clipboard.writeText(JSON.stringify(decisions(), null, 2));
-  document.getElementById('status').textContent = 'Decisions copied. Paste them back to the model.';
+document.getElementById('final').onclick = async () => {
+  const d = decisions();
+  const undecided = d.shots.filter(s => !s.approved && !s.change);
+  if (!d.palette || undecided.length) {
+    const missing = [];
+    if (!d.palette) missing.push('palette not picked');
+    if (undecided.length) missing.push(undecided.length + ' shot(s) undecided: ' +
+      undecided.map(s => s.name).join(', '));
+    document.getElementById('status').textContent = 'Not locked yet: ' + missing.join(' · ');
+    return;
+  }
+  const lines = ['Storyboard approved. Start production with these decisions.',
+    'Palette: ' + d.palette, 'Shots:'];
+  d.shots.forEach(s => lines.push('- ' + s.name + ': ' +
+    (s.change ? 'CHANGE — ' + s.change : 'approved as shown')));
+  lines.push('Apply every change, keep approved shots unchanged, then continue the edit.');
+  const text = lines.join('\n');
+  document.getElementById('handoff-text').value = text;
+  document.getElementById('handoff').style.display = 'block';
+  try { await navigator.clipboard.writeText(text); } catch (e) {}
+  document.getElementById('status').textContent =
+    'Locked and copied. Paste it back to the model to start production.';
+  document.getElementById('handoff').scrollIntoView({behavior: 'smooth'});
 };
 </script></body></html>
 """
