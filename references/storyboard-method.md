@@ -30,4 +30,5 @@
 ## Approval conversation
 - Mark the decisions the user owns: palette, order, cuts, additions, text, ending.
 - Recommend one option where taste is open, and say why in one sentence.
-- Revise changed panels only, version the board, and lock before production.
+- Two paths, never merged: clean approval locks and starts production; change notes go back for a revised board and a second approval. "Approved, apply my changes in production" is not an approval of anything the user has seen.
+- Revise changed panels only, keep shot ids stable, bump the board version, and lock before production. The input shape for all of this is references/input-schema.md.

@@ -2,52 +2,105 @@
 """Generate an interactive storyboard approval page.
 
 Usage: storyboard_interactive.py <storyboard.json> <output.html>
-Input: {"title": "...", "palette_directions": [{"name": "...", "feeling": "...",
-"colors": [{"hex": "#B8CCD3", "share": 28, "role": "base"}]}],
-"shots": [{"name": "shot01", "time": "0-5s", "action": "...", "text": "...",
-"image": "path/or/url"}]}
-Each shot gets an approve checkbox and a change-notes box. The page exports
-all decisions as JSON the model can read back.
+
+Input is the unified schema (references/input-schema.md,
+examples/storyboard.example.json): board_id, version, title, format
+{width, height, fps}, palette_directions, shots. Image paths resolve
+relative to the input JSON file; a missing image warns on stderr and shows
+an explicit placeholder on the page, never a silent blank panel.
+
+The page shows the full contract per shot (framing, camera, action,
+on-screen text, sound, source, duration in frames and seconds) at the
+project's real aspect ratio, plus format, fps and total duration.
+
+Two separate approval paths:
+- "Lock storyboard — start production" only when a palette is picked,
+  every shot is approved and no change notes exist. The plain-text
+  handoff it produces is the complete locked contract.
+- "Send changes for review" when change notes exist. Its handoff tells
+  the model to revise and re-show the board, NOT to start production.
+Export JSON is a secondary, machine-readable copy of the same decisions.
+
+Decisions persist in localStorage under the board_id, stamped with the
+board version hash and a per-shot hash. On a revised board, decisions are
+matched by shot id and any shot whose content changed has its old
+decision discarded (with an on-page notice), instead of stale ticks and
+notes silently returning by position.
 """
+import argparse
 import base64
 import io
 import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from storyboard_common import SchemaError, cli_guard, load_board, \
+    resolve_image
 
-def image_src(path):
-    if not path:
+
+def image_src(kind, value, shot, warnings):
+    if kind == "none" or kind == "missing":
         return ""
-    if path.startswith(("http://", "https://", "data:")):
-        return path
-    p = Path(path)
-    if not p.exists():
-        return ""
+    if kind == "url":
+        return value
+    p = Path(value)
     try:
         from PIL import Image
         img = Image.open(p).convert("RGB")
-        img.thumbnail((540, 675))
+        img.thumbnail((720, 1280))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=82)
-        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-    except Exception:
-        mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-                ".webp": "image/webp"}.get(p.suffix.lower(), "image/jpeg")
-        return f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
+        return "data:image/jpeg;base64," + \
+            base64.b64encode(buf.getvalue()).decode()
+    except ImportError:
+        mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".png": "image/png", ".webp": "image/webp"}.get(
+                    p.suffix.lower(), "image/jpeg")
+        return f"data:{mime};base64," + \
+            base64.b64encode(p.read_bytes()).decode()
+    except Exception as e:
+        warnings.append(f"shot {shot['id']!r}: could not read image "
+                        f"{shot['image']} ({e}); placeholder shown.")
+        shot["image_missing"] = shot["image"]
+        return ""
+
+
+def build_page(board, input_dir, warnings):
+    for shot in board["shots"]:
+        kind, value, warning = resolve_image(shot, input_dir)
+        if warning:
+            warnings.append(warning)
+        shot["image_missing"] = value if kind == "missing" else ""
+        shot["src"] = image_src(kind, value, shot, warnings)
+    payload = json.dumps(board, ensure_ascii=False)
+    # Escape for safe embedding inside <script>: input text must never be
+    # able to close the script tag or start an HTML comment.
+    payload = payload.replace("&", "\\u0026").replace("<", "\\u003c") \
+        .replace(">", "\\u003e").replace("\u2028", "\\u2028") \
+        .replace("\u2029", "\\u2029")
+    fmt = board["format"]
+    return TEMPLATE.replace("__DATA__", payload) \
+        .replace("__ASPECT__", f"{fmt['width']} / {fmt['height']}")
 
 
 def main() -> int:
-    if len(sys.argv) < 3:
-        print(__doc__)
-        return 2
-    data = json.load(open(sys.argv[1]))
-    for shot in data["shots"]:
-        shot["src"] = image_src(shot.get("image", ""))
-    payload = json.dumps(data, ensure_ascii=False)
-    html = TEMPLATE.replace("__DATA__", payload)
-    Path(sys.argv[2]).write_text(html, encoding="utf-8")
-    print(f"wrote {sys.argv[2]} with {len(data['shots'])} interactive panels")
+    parser = argparse.ArgumentParser(
+        description="Generate an interactive storyboard approval page "
+                    "from a storyboard JSON (see references/input-schema.md).")
+    parser.add_argument("input", help="storyboard JSON file")
+    parser.add_argument("output", help="output HTML file")
+    args = parser.parse_args()
+    board, warnings, input_dir = load_board(args.input)
+    if not board["shots"]:
+        raise SchemaError("input has no shots; add at least one shot")
+    html = build_page(board, input_dir, warnings)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    Path(args.output).write_text(html, encoding="utf-8")
+    print(f"wrote {args.output} with {len(board['shots'])} interactive "
+          f"panels (board {board['board_id']} v{board['version']}, "
+          f"hash {board['board_hash']})")
     return 0
 
 
@@ -55,12 +108,17 @@ TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storyboard approval</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
 <style>
-body{font-family:Vazirmatn,Tahoma,system-ui,sans-serif;margin:0;background:#111;color:#eee}
-.rtl{direction:rtl;text-align:right;font-family:Vazirmatn,Tahoma,system-ui,sans-serif}
+:root{--panel-aspect:__ASPECT__}
+body{font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif;margin:0;background:#111;color:#eee}
+.rtl{direction:rtl;text-align:right;font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif}
 .wrap{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
-.sub{color:#aaa;font-size:14px}
+.sub{color:#aaa;font-size:14px;line-height:1.7}
+#notice{display:none;margin:0 24px 12px;padding:10px 14px;border:1px solid #a86a1c;border-radius:10px;color:#ffcf8a;font-size:14px}
 .palette{display:flex;gap:16px;flex-wrap:wrap;padding:0 24px 8px}
 .direction{border:2px solid #333;border-radius:14px;padding:14px;cursor:pointer;min-width:260px;flex:1}
 .direction.selected{border-color:#ff6b35}
@@ -70,11 +128,14 @@ header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px;padding:24px}
 .card{background:#1b1b1b;border:2px solid #2c2c2c;border-radius:16px;overflow:hidden}
 .card.approved{border-color:#3fae5a}
-.card img{width:100%;aspect-ratio:4/5;object-fit:cover;display:block;background:#222}
-.placeholder{aspect-ratio:4/5;display:flex;align-items:center;justify-content:center;color:#888}
+.card img{width:100%;aspect-ratio:var(--panel-aspect);object-fit:cover;display:block;background:#222}
+.placeholder{aspect-ratio:var(--panel-aspect);display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:#888;padding:16px;text-align:center}
+.placeholder .missing{color:#ffcf8a;font-size:14px}
 .body{padding:14px}
 .meta{font-size:13px;color:#aaa}
-.action{margin:8px 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
+.contract{margin:10px 0;font-size:13px;line-height:1.65}
+.contract dt{color:#888;float:left;clear:left;width:86px}
+.contract dd{margin:0 0 3px 94px;overflow-wrap:anywhere;word-break:break-word}
 .text{font-size:13px;color:#ffb59d;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 .card strong,.meta,.direction strong,.hexes{overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 label.approve{display:flex;gap:8px;align-items:center;margin:12px 0 8px;font-size:15px;cursor:pointer}
@@ -83,9 +144,12 @@ textarea{width:100%;box-sizing:border-box;min-height:64px;border-radius:10px;bor
 footer{position:sticky;bottom:0;background:#111;border-top:1px solid #333;padding:14px 24px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 button{background:#ff6b35;color:#fff;border:0;border-radius:999px;padding:12px 22px;font-size:15px;cursor:pointer}
 button.secondary{background:#333}
+button:disabled{background:#2a2a2a;color:#777;cursor:not-allowed}
 #status{color:#aaa;font-size:14px}
 </style></head><body>
-<header><h1 id="title"></h1><div class="sub">Pick a palette, approve each shot or write the change under it, then export your decisions.</div></header>
+<header><h1 id="title"></h1><div class="sub" id="board-meta"></div>
+<div class="sub">Pick a palette and decide every shot. Approve all shots with no change notes to lock and start production; if you write changes, send them back for a revised board and a second approval.</div></header>
+<div id="notice"></div>
 <div class="palette" id="palette"></div>
 <div style="padding:0 24px 8px">
 <div class="direction" id="custom-direction">
@@ -104,55 +168,81 @@ button.secondary{background:#333}
 </div>
 <div class="grid" id="grid"></div>
 <footer>
-<button id="final">Final approval — start production</button>
+<button id="lock">Lock storyboard — start production</button>
+<button id="send-changes">Send changes for review</button>
 <button class="secondary" id="export">Export decisions (JSON)</button>
 <span id="status"></span>
 </footer>
 <div id="handoff" style="display:none;padding:0 24px 90px">
-<p><strong>Storyboard locked.</strong> This page cannot reach the model by itself, so paste the text below back into your chat with the model. It tells the model to start production with your changes applied.</p>
-<textarea id="handoff-text" dir="auto" style="min-height:180px" readonly></textarea>
+<p id="handoff-intro"></p>
+<textarea id="handoff-text" dir="auto" style="min-height:220px" readonly></textarea>
 </div>
 <script>
 const data = __DATA__;
-let selectedPalette = null;
+const STORAGE_KEY = 'storyboard-decisions:' + data.board_id;
+let selectedPalette = null; // {kind,id,name,hash,colors:[{hex,share,role}]}
+let customColors = [];
 const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 function isRTL(s) { return RTL_RE.test(String(s || '')); }
 function dirAttrs(s) { return isRTL(s) ? ' dir="rtl" lang="fa" class="rtl wrap"' : ' dir="ltr" class="wrap"'; }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtDur(shot) {
+  if (shot.duration_frames == null) return 'duration not set';
+  return shot.duration_frames + ' frames · ' + shot.duration_seconds + 's' +
+    ' (' + shot.start_seconds + 's–' + shot.end_seconds + 's, frames ' +
+    shot.start_frames + '–' + shot.end_frames + ')';
+}
 const titleEl = document.getElementById('title');
 titleEl.textContent = data.title || 'Storyboard';
 if (isRTL(data.title)) { titleEl.dir = 'rtl'; titleEl.lang = 'fa'; titleEl.classList.add('rtl'); }
 titleEl.classList.add('wrap');
+document.getElementById('board-meta').textContent =
+  'Board ' + data.board_id + ' · version ' + data.version + ' · hash ' + data.board_hash +
+  ' · format ' + data.format.width + '×' + data.format.height + ' · ' + data.format.fps + ' fps' +
+  ' · total ' + data.total_frames + ' frames · ' + data.total_seconds + 's' +
+  ' · ' + data.shots.length + ' shots';
 const paletteEl = document.getElementById('palette');
-(data.palette_directions || []).forEach((d, i) => {
+(data.palette_directions || []).forEach(d => {
   const el = document.createElement('div');
   el.className = 'direction';
+  el.dataset.paletteId = d.id;
   el.innerHTML = `<strong${dirAttrs(d.name)}>${esc(d.name)}</strong><div class="meta"${isRTL(d.feeling) ? ' dir="rtl" lang="fa"' : ''} style="${isRTL(d.feeling) ? 'text-align:right' : ''}">${esc(d.feeling || '')}</div>` +
-    `<div class="swatches">${d.colors.map(c => `<div style="background:${esc(c.hex)};width:${c.share || 10}%"></div>`).join('')}</div>` +
-    `<div class="hexes">${d.colors.map(c => `<span dir="ltr">${esc(c.hex)}</span> <span${dirAttrs(c.role)}>${esc(c.role || '')}</span>`).join('<br>')}</div>`;
+    `<div class="swatches">${d.colors.map(c => `<div style="background:${esc(c.hex)};width:${Number(c.share) || 0}%"></div>`).join('')}</div>` +
+    `<div class="hexes">${d.colors.map(c => `<span dir="ltr">${esc(c.hex)}</span> ${Number(c.share)}% <span${dirAttrs(c.role)}>${esc(c.role || '')}</span>`).join('<br>')}</div>`;
   el.onclick = () => {
-    selectedPalette = d.name + ': ' + d.colors.map(c => c.hex).join(', ');
-    document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
-    el.classList.add('selected');
+    selectedPalette = {kind: 'direction', id: d.id, name: d.name, hash: d.hash, colors: d.colors};
+    markSelectedPalette();
     save();
   };
   paletteEl.appendChild(el);
 });
-let customColors = [];
+function markSelectedPalette() {
+  document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
+  if (!selectedPalette) return;
+  if (selectedPalette.kind === 'custom') {
+    document.getElementById('custom-direction').classList.add('selected');
+  } else {
+    const el = document.querySelector(`.direction[data-palette-id="${CSS.escape(selectedPalette.id)}"]`);
+    if (el) el.classList.add('selected');
+  }
+}
 function renderCustom() {
   const share = customColors.length ? 100 / customColors.length : 0;
   document.getElementById('custom-swatches').innerHTML =
-    customColors.map(h => `<div style="background:${h};width:${share}%"></div>`).join('');
-  document.getElementById('custom-hexes').innerHTML = customColors.join('<br>');
+    customColors.map(h => `<div style="background:${esc(h)};width:${share}%"></div>`).join('');
+  document.getElementById('custom-hexes').innerHTML =
+    customColors.map(h => esc(h) + ' ' + share.toFixed(1) + '%').join('<br>');
   if (customColors.length) {
-    selectedPalette = 'Custom: ' + customColors.join(', ');
-    document.querySelectorAll('.direction').forEach(x => x.classList.remove('selected'));
-    document.getElementById('custom-direction').classList.add('selected');
+    selectedPalette = {kind: 'custom', id: 'custom', name: 'Custom', hash: null,
+      colors: customColors.map(h => ({hex: h, share: Math.round(share * 10) / 10, role: ''}))};
+  } else if (selectedPalette && selectedPalette.kind === 'custom') {
+    selectedPalette = null;
   }
+  markSelectedPalette();
   save();
 }
 function addCustom(hex) {
-  hex = hex.trim().toUpperCase();
+  hex = String(hex || '').trim().toUpperCase();
   if (!hex.startsWith('#')) hex = '#' + hex;
   if (!/^#[0-9A-F]{6}$/.test(hex)) {
     document.getElementById('status').textContent = 'Enter a hex code like #B3543F.';
@@ -169,12 +259,7 @@ document.getElementById('add-hex').onclick = () => {
 document.getElementById('hex-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') document.getElementById('add-hex').click();
 });
-document.getElementById('clear-custom').onclick = () => {
-  customColors = [];
-  if (selectedPalette && selectedPalette.startsWith('Custom:')) selectedPalette = null;
-  document.getElementById('custom-direction').classList.remove('selected');
-  renderCustom();
-};
+document.getElementById('clear-custom').onclick = () => { customColors = []; renderCustom(); };
 document.getElementById('image-input').onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
@@ -206,32 +291,79 @@ const grid = document.getElementById('grid');
 data.shots.forEach((shot, i) => {
   const card = document.createElement('div');
   card.className = 'card';
+  card.dataset.shotId = shot.id;
+  const rows = [
+    ['Framing', shot.framing], ['Camera', shot.camera], ['Action', shot.action],
+    ['Sound', shot.sound], ['Source', shot.source], ['Duration', fmtDur(shot)]
+  ].filter(([, v]) => v);
   card.innerHTML =
-    (shot.src ? `<img src="${shot.src}">` : `<div class="placeholder wrap"${isRTL(shot.name) ? ' dir="rtl" lang="fa"' : ''}>${esc(shot.name)}</div>`) +
-    `<div class="body"><strong${dirAttrs(shot.name)}>${i + 1}. ${esc(shot.name)}</strong> <span class="meta" dir="ltr">${esc(shot.time || '')}</span>` +
-    `<div class="action"${isRTL(shot.action) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(shot.action) ? 'text-align:right' : ''}">${esc(shot.action || '')}</div>` +
-    `<div class="text"${isRTL(shot.text) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(shot.text) ? 'text-align:right' : ''}">${shot.text ? 'TEXT: ' + esc(shot.text) : 'no text'}</div>` +
-    `<label class="approve"><input type="checkbox" data-i="${i}"> Approve this shot</label>` +
-    `<textarea data-i="${i}" dir="auto" placeholder="Change for this shot: framing, text, order, cut it..."></textarea></div>`;
+    (shot.src ? `<img src="${esc(shot.src)}" alt="${esc(shot.name)}">`
+      : `<div class="placeholder"><div${dirAttrs(shot.name)}>${esc(shot.name)}</div>` +
+        (shot.image_missing ? `<div class="missing">Image not found: ${esc(shot.image_missing)}</div>` : '') +
+        `</div>`) +
+    `<div class="body"><strong${dirAttrs(shot.name)}>${i + 1}. ${esc(shot.name)}</strong> <span class="meta" dir="ltr">${esc(shot.id)}</span>` +
+    `<dl class="contract">${rows.map(([k, v]) =>
+      `<dt>${k}</dt><dd${isRTL(v) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(v) ? 'text-align:right' : ''}">${esc(v)}</dd>`).join('')}</dl>` +
+    `<div class="text"${isRTL(shot.text) ? ' dir="rtl" lang="fa"' : ' dir="ltr"'} style="${isRTL(shot.text) ? 'text-align:right' : ''}">${shot.text ? 'TEXT: ' + esc(shot.text) : 'no on-screen text'}</div>` +
+    `<label class="approve"><input type="checkbox" data-shot-id="${esc(shot.id)}"> Approve this shot</label>` +
+    `<textarea data-shot-id="${esc(shot.id)}" dir="auto" placeholder="Change for this shot: framing, text, order, cut it..."></textarea></div>`;
   grid.appendChild(card);
 });
+function shotInput(id) { return document.querySelector(`input[data-shot-id="${CSS.escape(id)}"]`); }
+function shotNote(id) { return document.querySelector(`textarea[data-shot-id="${CSS.escape(id)}"]`); }
 function decisions() {
   return {
+    board_id: data.board_id,
+    board_version: data.version,
+    board_hash: data.board_hash,
     title: data.title,
+    format: data.format,
+    total_frames: data.total_frames,
+    total_seconds: data.total_seconds,
     palette: selectedPalette,
-    shots: data.shots.map((shot, i) => ({
-      name: shot.name,
-      approved: document.querySelector(`input[data-i="${i}"]`).checked,
-      change: document.querySelector(`textarea[data-i="${i}"]`).value.trim()
+    rejected_palette_directions: (data.palette_directions || [])
+      .filter(d => !selectedPalette || d.id !== selectedPalette.id),
+    shots: data.shots.map(shot => ({
+      id: shot.id, name: shot.name, shot_hash: shot.hash,
+      framing: shot.framing, camera: shot.camera, action: shot.action,
+      text: shot.text, sound: shot.sound, source: shot.source,
+      image: shot.image,
+      duration_frames: shot.duration_frames,
+      duration_seconds: shot.duration_seconds,
+      start_frames: shot.start_frames, end_frames: shot.end_frames,
+      start_seconds: shot.start_seconds, end_seconds: shot.end_seconds,
+      approved: shotInput(shot.id).checked,
+      change: shotNote(shot.id).value.trim()
     }))
   };
 }
-function save() {
-  localStorage.setItem('storyboard-decisions', JSON.stringify(decisions()));
-  const d = decisions();
-  const done = d.shots.filter(s => s.approved || s.change).length;
+function refreshButtons(d) {
+  const undecided = d.shots.filter(s => !s.approved && !s.change);
+  const changes = d.shots.filter(s => s.change);
+  const lockBtn = document.getElementById('lock');
+  const sendBtn = document.getElementById('send-changes');
+  lockBtn.disabled = !(d.palette && !undecided.length && !changes.length &&
+    d.shots.every(s => s.approved));
+  sendBtn.disabled = !(changes.length && !undecided.length);
+  const done = d.shots.length - undecided.length;
+  let hint = '';
+  if (!d.palette) hint = ' · palette not picked';
+  else if (undecided.length) hint = ' · undecided: ' + undecided.map(s => s.id).join(', ');
+  else if (changes.length) hint = ' · ' + changes.length + ' change(s) — send for review, production does not start yet';
+  else hint = ' · ready to lock';
   document.getElementById('status').textContent =
-    `${done}/${d.shots.length} shots decided` + (d.palette ? ` · palette: ${d.palette}` : ' · palette not picked');
+    done + '/' + d.shots.length + ' shots decided' + hint;
+}
+function save() {
+  const d = decisions();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      board_id: d.board_id, board_hash: d.board_hash, palette: d.palette,
+      shots: Object.fromEntries(d.shots.map(s => [s.id,
+        {approved: s.approved, change: s.change, shot_hash: s.shot_hash}]))
+    }));
+  } catch (e) {}
+  refreshButtons(d);
 }
 document.addEventListener('input', save);
 document.addEventListener('change', e => {
@@ -239,27 +371,117 @@ document.addEventListener('change', e => {
     e.target.closest('.card').classList.toggle('approved', e.target.checked);
   save();
 });
-try {
-  const saved = JSON.parse(localStorage.getItem('storyboard-decisions') || 'null');
-  if (saved && saved.title === data.title) {
-    selectedPalette = saved.palette;
-    document.querySelectorAll('.direction').forEach((el, i) => {
-      const name = (data.palette_directions || [])[i]?.name;
-      if (name && selectedPalette && selectedPalette.startsWith(name)) el.classList.add('selected');
-    });
-    if (selectedPalette && selectedPalette.startsWith('Custom:')) {
-      customColors = selectedPalette.slice(7).split(',').map(s => s.trim()).filter(Boolean);
+(function restore() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) {}
+  if (!saved || saved.board_id !== data.board_id) return;
+  const reset = [];
+  if (saved.palette) {
+    if (saved.palette.kind === 'custom') {
+      customColors = (saved.palette.colors || []).map(c => c.hex);
+      selectedPalette = saved.palette;
       renderCustom();
+    } else {
+      const current = (data.palette_directions || [])
+        .find(d => d.id === saved.palette.id);
+      if (current && current.hash === saved.palette.hash) {
+        selectedPalette = {kind: 'direction', id: current.id, name: current.name,
+          hash: current.hash, colors: current.colors};
+      } else {
+        reset.push('palette choice (direction changed)');
+      }
     }
-    saved.shots.forEach((s, i) => {
-      const box = document.querySelector(`input[data-i="${i}"]`);
-      const note = document.querySelector(`textarea[data-i="${i}"]`);
-      if (box) { box.checked = s.approved; box.closest('.card').classList.toggle('approved', s.approved); }
-      if (note) note.value = s.change || '';
-    });
   }
-} catch (e) {}
+  const savedShots = saved.shots || {};
+  data.shots.forEach(shot => {
+    const s = savedShots[shot.id];  // matched by shot id, never by position
+    if (!s) return;
+    if (s.shot_hash !== shot.hash) { reset.push(shot.id); return; }
+    const box = shotInput(shot.id), note = shotNote(shot.id);
+    box.checked = !!s.approved;
+    box.closest('.card').classList.toggle('approved', box.checked);
+    note.value = s.change || '';
+  });
+  markSelectedPalette();
+  if (saved.board_hash !== data.board_hash || reset.length) {
+    const notice = document.getElementById('notice');
+    notice.style.display = 'block';
+    notice.textContent = 'This board changed since your saved decisions' +
+      (reset.length ? '; reset because they changed: ' + reset.join(', ') : '') +
+      '. Unchanged shots kept their decisions.';
+  }
+})();
 save();
+function paletteLines(p) {
+  if (!p) return ['Palette: not picked yet'];
+  return ['Palette: ' + p.name + (p.kind === 'custom' ? ' (custom)' : '')]
+    .concat(p.colors.map(c => '  ' + c.hex + ' — ' + c.share + '%' +
+      (c.role ? ' — ' + c.role : '')));
+}
+function rejectedLines(d) {
+  if (!d.rejected_palette_directions.length) return [];
+  return ['Rejected palette directions (do not use):'].concat(
+    d.rejected_palette_directions.map(r => '  ' + r.name + ': ' +
+      r.colors.map(c => c.hex + ' ' + c.share + '%' +
+        (c.role ? ' (' + c.role + ')' : '')).join(', ')));
+}
+function shotContractLines(s, i) {
+  return [
+    (i + 1) + '. [' + s.id + '] ' + s.name + ' — ' +
+      (s.duration_frames == null ? 'duration not set'
+        : s.duration_frames + ' frames, ' + s.duration_seconds + 's' +
+          ' (frames ' + s.start_frames + '–' + s.end_frames + ', ' +
+          s.start_seconds + 's–' + s.end_seconds + 's)'),
+    '   Framing: ' + (s.framing || '—') + ' · Camera: ' + (s.camera || '—'),
+    '   Action: ' + (s.action || '—'),
+    '   On-screen text: ' + (s.text ? JSON.stringify(s.text) : 'none'),
+    '   Sound: ' + (s.sound || '—') + ' · Source: ' + (s.source || '—') +
+      (s.image ? ' · Image: ' + s.image : '')
+  ];
+}
+async function showHandoff(mode, text) {
+  document.getElementById('handoff-intro').innerHTML = mode === 'lock'
+    ? '<strong>Storyboard locked.</strong> This page cannot reach the model by itself, so paste the text below back into your chat with the model. It is the complete locked contract and tells the model to start production.'
+    : '<strong>Changes ready to send.</strong> Paste the text below back into your chat with the model. It tells the model to revise the board and show it again for approval — production does not start yet.';
+  document.getElementById('handoff-text').value = text;
+  document.getElementById('handoff').style.display = 'block';
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
+  document.getElementById('status').textContent = copied
+    ? (mode === 'lock' ? 'Locked and copied. Paste it back to the model to start production.'
+                       : 'Changes copied. Paste them back to the model for a revised board.')
+    : 'Copy failed — select the text below and copy it manually, then paste it back to the model.';
+  document.getElementById('handoff').scrollIntoView({behavior: 'smooth'});
+}
+document.getElementById('lock').onclick = () => {
+  const d = decisions();
+  const lines = [
+    'Storyboard approved and locked. Start production with exactly this contract; do not change shots, order, text, palette or timing.',
+    'Board: ' + d.board_id + ' · version ' + d.board_version + ' · hash ' + d.board_hash,
+    'Title: ' + d.title,
+    'Format: ' + d.format.width + '×' + d.format.height + ' · ' + d.format.fps +
+      ' fps · total ' + d.total_frames + ' frames · ' + d.total_seconds + 's'
+  ].concat(paletteLines(d.palette), rejectedLines(d), ['Shots:']);
+  d.shots.forEach((s, i) => lines.push(...shotContractLines(s, i)));
+  showHandoff('lock', lines.join('\n'));
+};
+document.getElementById('send-changes').onclick = () => {
+  const d = decisions();
+  const lines = [
+    'Storyboard changes requested. Do NOT start production. Revise the board as below, then show the revised board for a second approval.',
+    'Board: ' + d.board_id + ' · version ' + d.board_version + ' · hash ' + d.board_hash,
+    'Title: ' + d.title,
+    'Format: ' + d.format.width + '×' + d.format.height + ' · ' + d.format.fps +
+      ' fps · total ' + d.total_frames + ' frames · ' + d.total_seconds + 's'
+  ].concat(paletteLines(d.palette), rejectedLines(d), ['Shots:']);
+  d.shots.forEach((s, i) => {
+    lines.push(...shotContractLines(s, i));
+    lines.push(s.change ? '   CHANGE REQUESTED: ' + s.change
+                        : '   Approved as shown — keep unchanged.');
+  });
+  lines.push('Apply only the requested changes, bump the board version, and re-show the full board (changed shots will need fresh approval).');
+  showHandoff('changes', lines.join('\n'));
+};
 document.getElementById('export').onclick = () => {
   const blob = new Blob([JSON.stringify(decisions(), null, 2)], {type: 'application/json'});
   const a = document.createElement('a');
@@ -267,33 +489,9 @@ document.getElementById('export').onclick = () => {
   a.download = 'storyboard-decisions.json';
   a.click();
 };
-document.getElementById('final').onclick = async () => {
-  const d = decisions();
-  const undecided = d.shots.filter(s => !s.approved && !s.change);
-  if (!d.palette || undecided.length) {
-    const missing = [];
-    if (!d.palette) missing.push('palette not picked');
-    if (undecided.length) missing.push(undecided.length + ' shot(s) undecided: ' +
-      undecided.map(s => s.name).join(', '));
-    document.getElementById('status').textContent = 'Not locked yet: ' + missing.join(' · ');
-    return;
-  }
-  const lines = ['Storyboard approved. Start production with these decisions.',
-    'Palette: ' + d.palette, 'Shots:'];
-  d.shots.forEach(s => lines.push('- ' + s.name + ': ' +
-    (s.change ? 'CHANGE — ' + s.change : 'approved as shown')));
-  lines.push('Apply every change, keep approved shots unchanged, then continue the edit.');
-  const text = lines.join('\n');
-  document.getElementById('handoff-text').value = text;
-  document.getElementById('handoff').style.display = 'block';
-  try { await navigator.clipboard.writeText(text); } catch (e) {}
-  document.getElementById('status').textContent =
-    'Locked and copied. Paste it back to the model to start production.';
-  document.getElementById('handoff').scrollIntoView({behavior: 'smooth'});
-};
 </script></body></html>
 """
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli_guard(main))

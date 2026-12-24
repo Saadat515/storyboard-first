@@ -5,9 +5,21 @@
 - Skip it when a clean text script already exists and the footage follows it; transcribe anyway when the spoken take drifts from the script.
 
 ## Tested route: sherpa-onnx + Whisper turbo
-- The route that worked in testing: **sherpa-onnx** running the **Whisper turbo** model (ONNX export from GitHub), with the language set to **`fa`** for Persian/Dari speech.
-- It runs locally and offline once the model is downloaded, which matters on slow connections: download the model once, transcribe every project after that without upload waits.
-- Extract audio first (mono 16 kHz WAV via ffmpeg), then transcribe; sherpa-onnx expects that format.
+- The route that worked in testing: **sherpa-onnx** running the **Whisper turbo** model, with the language set to **`fa`** for Persian/Dari speech. It runs locally and offline once the model is downloaded, which matters on slow connections: download the model once, transcribe every project after that without upload waits.
+- Install: `pip install -U sherpa-onnx` (provides the `sherpa-onnx-offline` command). Record the version you actually used in the project notes — `sherpa-onnx-offline --help` or `pip show sherpa-onnx` — and pin that version (`pip install sherpa-onnx==<version>`) when a project must reproduce a transcript exactly. Segment timestamps need a current release; if `--whisper-enable-segment-timestamps` is rejected as unknown, upgrade before transcribing.
+- Model: the `sherpa-onnx-whisper-turbo` archive from the k2-fsa sherpa-onnx releases (the Whisper large-v3-turbo ONNX export). Unpacked it contains `turbo-encoder.int8.onnx`, `turbo-decoder.int8.onnx` and `turbo-tokens.txt`. Keep the three files together; the command below points at them.
+- Extract audio first (mono 16 kHz WAV via ffmpeg), then transcribe; sherpa-onnx expects that format:
+  ```bash
+  ffmpeg -i input.mp4 -vn -ac 1 -ar 16000 audio.wav
+  sherpa-onnx-offline \
+    --whisper-encoder=./sherpa-onnx-whisper-turbo/turbo-encoder.int8.onnx \
+    --whisper-decoder=./sherpa-onnx-whisper-turbo/turbo-decoder.int8.onnx \
+    --tokens=./sherpa-onnx-whisper-turbo/turbo-tokens.txt \
+    --whisper-language=fa \
+    --whisper-task=transcribe \
+    --whisper-enable-segment-timestamps=true \
+    audio.wav
+  ```
 - Set the language explicitly. Auto-detection on short or noisy Persian clips drifts to Arabic or Urdu and wrecks the transcript.
 
 ## Output that feeds the storyboard
