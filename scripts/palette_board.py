@@ -51,13 +51,18 @@ def main() -> int:
                      width - 48)
         widths, roles = [], []
         x = 24
+        # Legend labels sit in equal-width columns under the swatch bar,
+        # not inside share-proportional widths: a 5% accent swatch is far
+        # narrower than its hex/share/role label, which used to run off
+        # the right edge and get clipped.
+        legend_w = (width - 48) // max(len(direction["colors"]), 1)
         for j, color in enumerate(direction["colors"]):
             if j == len(direction["colors"]) - 1:
                 w = width - 24 - x  # last swatch absorbs rounding
             else:
                 w = int((width - 48) * color["share"] / 100)
             widths.append(w)
-            roles.append(wrap(scratch, color["role"], max(w - 12, 40)))
+            roles.append(wrap(scratch, color["role"], legend_w - 34))
             x += w
         role_lines = max((len(r) for r in roles), default=0)
         row_h = 16 + len(title) * line_h + 12 + 100 + 10 + line_h + \
@@ -74,16 +79,22 @@ def main() -> int:
             ty += line_h
         swatch_y = ty + 12
         x = 24
-        for color, w, role in zip(direction["colors"], widths, roles):
+        for color, w in zip(direction["colors"], widths):
             draw.rectangle([x, swatch_y, x + w, swatch_y + 100],
                            fill=hex_rgb(color["hex"]))
-            draw_line(draw, x + 6, x + w - 6, swatch_y + 110,
-                      f"{color['hex']} {color['share']:g}%")
-            ry = swatch_y + 110 + line_h
-            for line in role:
-                draw_line(draw, x + 6, x + w - 6, ry, line)
-                ry += line_h
             x += w
+        legend_w = (width - 48) // max(len(direction["colors"]), 1)
+        for j, (color, role) in enumerate(zip(direction["colors"], roles)):
+            lx = 24 + j * legend_w
+            ly = swatch_y + 110
+            draw.rectangle([lx, ly + 3, lx + 16, ly + 19],
+                           fill=hex_rgb(color["hex"]), outline="#999999")
+            draw_line(draw, lx + 22, lx + legend_w - 6, ly,
+                      f"{color['hex']} {color['share']:g}%")
+            ry = ly + line_h
+            for line in role:
+                draw_line(draw, lx + 22, lx + legend_w - 6, ry, line)
+                ry += line_h
         y += row_h
     img.save(args.output, quality=92)
     print(f"wrote {args.output}, size {img.width}x{img.height}")
