@@ -17,9 +17,19 @@ Two separate approval paths:
 - "Lock storyboard — start production" only when a palette is picked,
   every shot is approved and no change notes exist. The plain-text
   handoff it produces is the complete locked contract.
-- "Send changes for review" when change notes exist. Its handoff tells
-  the model to revise and re-show the board, NOT to start production.
+- "Send changes for review" whenever change notes exist (undecided
+  shots do not block it; they are reported as undecided). Its handoff
+  tells the model to revise and re-show the board, NOT to start
+  production.
 Export JSON is a secondary, machine-readable copy of the same decisions.
+
+Buttons are never disabled and never silent: a click that cannot proceed
+opens a visible panel listing exactly what is missing and highlights it;
+a click that succeeds opens a confirmation panel with the human summary
++ decisions JSON, copies it to the clipboard (fallback: select the text
+for manual copy) and offers a JSON download. A local HTML board cannot
+message the model by itself, so the panel tells the user, in Persian and
+English, to paste the copied text back into the chat.
 
 Decisions persist in localStorage under the board_id, stamped with the
 board version hash and a per-shot hash. On a revised board, decisions are
@@ -73,6 +83,14 @@ def build_page(board, input_dir, warnings):
             warnings.append(warning)
         shot["image_missing"] = value if kind == "missing" else ""
         shot["src"] = image_src(kind, value, shot, warnings)
+        shot["source_src"] = ""
+        if shot.get("preview_image") and shot.get("source_image") \
+                and shot["source_image"] != shot["preview_image"]:
+            sk, sv, sw = resolve_image(
+                {**shot, "image": shot["source_image"]}, input_dir)
+            if sw:
+                warnings.append(sw)
+            shot["source_src"] = image_src(sk, sv, shot, warnings)
     payload = json.dumps(board, ensure_ascii=False)
     # Escape for safe embedding inside <script>: input text must never be
     # able to close the script tag or start an HTML comment.
@@ -113,7 +131,9 @@ TEMPLATE = r"""<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
 <style>
 :root{--panel-aspect:__ASPECT__}
-body{font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif;margin:0;background:#111;color:#eee}
+html,body{height:auto;overflow-y:auto;-webkit-overflow-scrolling:touch}
+body{font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif;margin:0;background:#111;color:#eee;touch-action:pan-y}
+img{-webkit-user-drag:none;user-select:none;touch-action:pan-y}
 .rtl{direction:rtl;text-align:right;font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif}
 .wrap{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
 header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
@@ -131,6 +151,9 @@ header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
 .card img{width:100%;aspect-ratio:var(--panel-aspect);object-fit:cover;display:block;background:#222}
 .placeholder{aspect-ratio:var(--panel-aspect);display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;color:#888;padding:16px;text-align:center}
 .placeholder .missing{color:#ffcf8a;font-size:14px}
+.panel-kind{background:#111;color:#f6efda;font-size:13px;padding:6px 10px}
+.source-ref{display:flex;gap:8px;align-items:center;padding:6px 10px;background:#1a1a1a;color:#aaa;font-size:12px}
+.source-ref img{width:54px;aspect-ratio:var(--panel-aspect);object-fit:cover}
 .body{padding:14px}
 .meta{font-size:13px;color:#aaa}
 .contract{margin:10px 0;font-size:13px;line-height:1.65}
@@ -141,11 +164,23 @@ header{padding:20px 24px}h1{margin:0 0 6px;font-size:22px}
 label.approve{display:flex;gap:8px;align-items:center;margin:12px 0 8px;font-size:15px;cursor:pointer}
 input[type=checkbox]{width:20px;height:20px;accent-color:#3fae5a}
 textarea{width:100%;box-sizing:border-box;min-height:64px;border-radius:10px;border:1px solid #444;background:#111;color:#eee;padding:10px;font:inherit;font-size:14px}
-footer{position:sticky;bottom:0;background:#111;border-top:1px solid #333;padding:14px 24px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+footer{background:#111;border-top:1px solid #333;padding:14px 24px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 button{background:#ff6b35;color:#fff;border:0;border-radius:999px;padding:12px 22px;font-size:15px;cursor:pointer}
 button.secondary{background:#333}
-button:disabled{background:#2a2a2a;color:#777;cursor:not-allowed}
-#status{color:#aaa;font-size:14px}
+button.ready{background:#3fae5a}
+button.not-ready{background:#3a3a3a;color:#bbb}
+#status{color:#ddd;font-size:15px;line-height:1.7}
+.needs-attention{outline:3px solid #ffb020;outline-offset:3px}
+#handoff{display:none;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.78);
+align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+#handoff-card{background:#1b1b1b;border:2px solid #3fae5a;border-radius:18px;max-width:760px;
+width:100%;max-height:92vh;overflow-y:auto;padding:22px;box-sizing:border-box}
+#handoff-card.warn{border-color:#ffb020}
+#handoff-title{font-size:21px;margin:0 0 8px;line-height:1.6}
+#handoff-intro{line-height:1.8;margin:0 0 10px}
+#handoff-copy-status{font-weight:700;line-height:1.8;margin:0 0 12px}
+#handoff-text{min-height:200px;direction:ltr;text-align:left}
+.handoff-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
 </style></head><body>
 <header><h1 id="title"></h1><div class="sub" id="board-meta"></div>
 <div class="sub">Pick a palette and decide every shot. Approve all shots with no change notes to lock and start production; if you write changes, send them back for a revised board and a second approval.</div></header>
@@ -168,14 +203,25 @@ button:disabled{background:#2a2a2a;color:#777;cursor:not-allowed}
 </div>
 <div class="grid" id="grid"></div>
 <footer>
-<button id="lock">Lock storyboard — start production</button>
-<button id="send-changes">Send changes for review</button>
-<button class="secondary" id="export">Export decisions (JSON)</button>
+<button id="approve-all" class="secondary" type="button">Approve all shots · تأیید همه شات‌ها</button>
+<button id="lock" type="button">Lock storyboard — start production · قفل و شروع تولید</button>
+<button id="send-changes" type="button">Send changes for review · ارسال اصلاحات</button>
+<button class="secondary" id="export" type="button">Export decisions (JSON)</button>
 <span id="status"></span>
 </footer>
-<div id="handoff" style="display:none;padding:0 24px 90px">
+<div id="handoff" role="dialog" aria-modal="true">
+<div id="handoff-card">
+<h2 id="handoff-title"></h2>
 <p id="handoff-intro"></p>
-<textarea id="handoff-text" dir="auto" style="min-height:220px" readonly></textarea>
+<p id="handoff-copy-status"></p>
+<textarea id="handoff-text" dir="auto" readonly></textarea>
+<div class="handoff-actions">
+<button id="handoff-copy" type="button">Copy again · کپی دوباره</button>
+<button id="handoff-download" class="secondary" type="button">Download JSON</button>
+<button id="handoff-goto" class="secondary" type="button" style="display:none">Show me what is missing · نشونم بده چی کمه</button>
+<button id="handoff-close" class="secondary" type="button">Close · بستن</button>
+</div>
+</div>
 </div>
 <script>
 const data = __DATA__;
@@ -297,7 +343,9 @@ data.shots.forEach((shot, i) => {
     ['Sound', shot.sound], ['Source', shot.source], ['Duration', fmtDur(shot)]
   ].filter(([, v]) => v);
   card.innerHTML =
-    (shot.src ? `<img src="${esc(shot.src)}" alt="${esc(shot.name)}">`
+    (shot.src ? `<img src="${esc(shot.src)}" alt="${esc(shot.name)}">` +
+      `<div class="panel-kind">${shot.panel_kind === 'preview' ? 'Edit preview — planned look' : 'Source still — look not previewed'}</div>` +
+      (shot.source_src ? `<div class="source-ref"><img src="${esc(shot.source_src)}" alt="source still"><span>source still</span></div>` : '')
       : `<div class="placeholder"><div${dirAttrs(shot.name)}>${esc(shot.name)}</div>` +
         (shot.image_missing ? `<div class="missing">Image not found: ${esc(shot.image_missing)}</div>` : '') +
         `</div>`) +
@@ -327,7 +375,8 @@ function decisions() {
       id: shot.id, name: shot.name, shot_hash: shot.hash,
       framing: shot.framing, camera: shot.camera, action: shot.action,
       text: shot.text, sound: shot.sound, source: shot.source,
-      image: shot.image,
+      image: shot.image, preview_image: shot.preview_image,
+      source_image: shot.source_image, panel_kind: shot.panel_kind,
       duration_frames: shot.duration_frames,
       duration_seconds: shot.duration_seconds,
       start_frames: shot.start_frames, end_frames: shot.end_frames,
@@ -338,21 +387,36 @@ function decisions() {
   };
 }
 function refreshButtons(d) {
+  // Buttons are NEVER disabled: a disabled button swallows clicks with no
+  // feedback, which reads as "the button is broken". Readiness is shown
+  // by colour; clicking a not-ready button explains what is missing.
   const undecided = d.shots.filter(s => !s.approved && !s.change);
   const changes = d.shots.filter(s => s.change);
+  const approved = d.shots.filter(s => s.approved);
+  const lockReady = !!(d.palette && !undecided.length && !changes.length &&
+    d.shots.every(s => s.approved));
+  const sendReady = changes.length > 0;
   const lockBtn = document.getElementById('lock');
   const sendBtn = document.getElementById('send-changes');
-  lockBtn.disabled = !(d.palette && !undecided.length && !changes.length &&
-    d.shots.every(s => s.approved));
-  sendBtn.disabled = !(changes.length && !undecided.length);
-  const done = d.shots.length - undecided.length;
+  lockBtn.disabled = false;
+  sendBtn.disabled = false;
+  lockBtn.classList.toggle('ready', lockReady);
+  lockBtn.classList.toggle('not-ready', !lockReady);
+  lockBtn.setAttribute('aria-disabled', String(!lockReady));
+  sendBtn.classList.toggle('ready', sendReady);
+  sendBtn.classList.toggle('not-ready', !sendReady);
+  sendBtn.setAttribute('aria-disabled', String(!sendReady));
   let hint = '';
-  if (!d.palette) hint = ' · palette not picked';
-  else if (undecided.length) hint = ' · undecided: ' + undecided.map(s => s.id).join(', ');
-  else if (changes.length) hint = ' · ' + changes.length + ' change(s) — send for review, production does not start yet';
-  else hint = ' · ready to lock';
+  if (changes.length) hint = ' · ' + changes.length +
+    ' اصلاح نوشته شده — «ارسال اصلاحات» آماده است / change note(s) written — Send changes is ready';
+  else if (lockReady) hint = ' · آماده قفل کردن است / ready to lock';
+  else if (!d.palette) hint = ' · هنوز پالت رنگ انتخاب نشده / palette not picked yet';
+  else if (undecided.length) hint = ' · شات‌های بدون تصمیم: ' +
+    undecided.map(s => s.id).join(', ') + ' / undecided shots';
   document.getElementById('status').textContent =
-    done + '/' + d.shots.length + ' shots decided' + hint;
+    'پالت / Palette: ' + (d.palette ? '✓ ' + d.palette.name : '✗') +
+    ' · تأییدشده / Approved: ' + approved.length + '/' + d.shots.length +
+    ' · اصلاح / Notes: ' + changes.length + hint;
 }
 function save() {
   const d = decisions();
@@ -439,55 +503,203 @@ function shotContractLines(s, i) {
       (s.image ? ' · Image: ' + s.image : '')
   ];
 }
-async function showHandoff(mode, text) {
-  document.getElementById('handoff-intro').innerHTML = mode === 'lock'
-    ? '<strong>Storyboard locked.</strong> This page cannot reach the model by itself, so paste the text below back into your chat with the model. It is the complete locked contract and tells the model to start production.'
-    : '<strong>Changes ready to send.</strong> Paste the text below back into your chat with the model. It tells the model to revise the board and show it again for approval — production does not start yet.';
-  document.getElementById('handoff-text').value = text;
-  document.getElementById('handoff').style.display = 'block';
-  let copied = false;
-  try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
-  document.getElementById('status').textContent = copied
-    ? (mode === 'lock' ? 'Locked and copied. Paste it back to the model to start production.'
-                       : 'Changes copied. Paste them back to the model for a revised board.')
-    : 'Copy failed — select the text below and copy it manually, then paste it back to the model.';
-  document.getElementById('handoff').scrollIntoView({behavior: 'smooth'});
+let panelState = {text: '', json: '', gotoEl: null};
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {  // fallback for preview webviews without the async clipboard API
+    const ta = document.getElementById('handoff-text');
+    ta.focus(); ta.select();
+    const ok = document.execCommand && document.execCommand('copy');
+    ta.setSelectionRange(0, 0); ta.scrollTop = 0; ta.blur();
+    if (ok) return true;
+  } catch (e) {}
+  return false;
 }
-document.getElementById('lock').onclick = () => {
-  const d = decisions();
+async function showPanel(opts) {
+  // Fixed overlay panel: always visible in the chat preview, unlike a
+  // block below the footer that scrollIntoView may never reveal.
+  panelState = {text: opts.text || '', json: opts.json || '',
+                gotoEl: opts.gotoEl || null};
+  document.getElementById('handoff-card')
+    .classList.toggle('warn', !!opts.warn);
+  document.getElementById('handoff-title').textContent = opts.title;
+  document.getElementById('handoff-intro').innerHTML = opts.intro;
+  document.getElementById('handoff-text').value = panelState.text;
+  document.getElementById('handoff-goto').style.display =
+    panelState.gotoEl ? '' : 'none';
+  document.getElementById('handoff').style.display = 'flex';
+  const statusEl = document.getElementById('handoff-copy-status');
+  if (!opts.copy) { statusEl.textContent = ''; return; }
+  statusEl.textContent = 'در حال کپی… / Copying…';
+  const copied = await copyText(panelState.text);
+  statusEl.textContent = copied
+    ? '✅ کپی شد! حالا برگرد به چت و همین متن را برای جارویس پیست کن. / Copied — paste this text back into the chat to Jarvis.'
+    : '⚠️ Copy failed — متن زیر انتخاب شده؛ دستی کپی‌اش کن و در چت برای جارویس پیست کن. / Copy it manually and paste it into the chat to Jarvis.';
+  document.getElementById('status').textContent = statusEl.textContent;
+  // If this board ever runs inside a Muse widget bridge, stash the
+  // decisions there too. It does not message the model, so the paste
+  // instruction above still stands.
+  try {
+    if (window.hatchWidget && window.hatchWidget.setState)
+      window.hatchWidget.setState({storyboard_decisions: opts.decisions || null});
+  } catch (e) {}
+}
+function highlightMissing(d) {
+  document.querySelectorAll('.needs-attention')
+    .forEach(el => el.classList.remove('needs-attention'));
+  let first = null;
+  if (!d.palette) {
+    document.querySelectorAll('#palette .direction').forEach(el => {
+      el.classList.add('needs-attention'); first = first || el;
+    });
+  }
+  d.shots.filter(s => !s.approved && !s.change).forEach(s => {
+    const card = document.querySelector(`.card[data-shot-id="${CSS.escape(s.id)}"]`);
+    if (card) { card.classList.add('needs-attention'); first = first || card; }
+  });
+  return first;
+}
+function missingPanel(title, items, d) {
+  showPanel({
+    warn: true, copy: false, gotoEl: highlightMissing(d),
+    title: title,
+    intro: '<span dir="rtl" lang="fa" style="display:block;text-align:right">هنوز این‌ها کامل نیست:</span>' +
+      items.map(x => '• ' + esc(x)).join('<br>'),
+    text: items.join('\n')
+  });
+}
+function summaryLines(mode, d) {
+  const changes = d.shots.filter(s => s.change);
+  const undecided = d.shots.filter(s => !s.approved && !s.change);
   const lines = [
-    'Storyboard approved and locked. Start production with exactly this contract; do not change shots, order, text, palette or timing.',
+    mode === 'lock'
+      ? '✅ Storyboard approved and locked. Start production with exactly this contract; do not change shots, order, text, palette or timing.'
+      : '✏️ Storyboard changes requested. Do NOT start production. Revise the board as below, then show the revised board for a second approval.',
     'Board: ' + d.board_id + ' · version ' + d.board_version + ' · hash ' + d.board_hash,
     'Title: ' + d.title,
     'Format: ' + d.format.width + '×' + d.format.height + ' · ' + d.format.fps +
       ' fps · total ' + d.total_frames + ' frames · ' + d.total_seconds + 's'
-  ].concat(paletteLines(d.palette), rejectedLines(d), ['Shots:']);
-  d.shots.forEach((s, i) => lines.push(...shotContractLines(s, i)));
-  showHandoff('lock', lines.join('\n'));
-};
-document.getElementById('send-changes').onclick = () => {
-  const d = decisions();
-  const lines = [
-    'Storyboard changes requested. Do NOT start production. Revise the board as below, then show the revised board for a second approval.',
-    'Board: ' + d.board_id + ' · version ' + d.board_version + ' · hash ' + d.board_hash,
-    'Title: ' + d.title,
-    'Format: ' + d.format.width + '×' + d.format.height + ' · ' + d.format.fps +
-      ' fps · total ' + d.total_frames + ' frames · ' + d.total_seconds + 's'
-  ].concat(paletteLines(d.palette), rejectedLines(d), ['Shots:']);
+  ].concat(paletteLines(d.palette), rejectedLines(d));
+  if (changes.length) lines.push('Changes requested (' + changes.length + '):',
+    ...changes.map(s => '  - [' + s.id + '] ' + s.name + ': ' + s.change));
+  if (undecided.length) lines.push('Undecided shots (no approval, no note): ' +
+    undecided.map(s => s.id).join(', '));
+  lines.push('Shots:');
   d.shots.forEach((s, i) => {
     lines.push(...shotContractLines(s, i));
     lines.push(s.change ? '   CHANGE REQUESTED: ' + s.change
-                        : '   Approved as shown — keep unchanged.');
+      : s.approved ? '   Approved as shown — keep unchanged.'
+      : '   Not decided yet.');
   });
-  lines.push('Apply only the requested changes, bump the board version, and re-show the full board (changed shots will need fresh approval).');
-  showHandoff('changes', lines.join('\n'));
-};
-document.getElementById('export').onclick = () => {
-  const blob = new Blob([JSON.stringify(decisions(), null, 2)], {type: 'application/json'});
+  if (mode !== 'lock') lines.push('Apply only the requested changes, bump the board version, and re-show the full board (changed shots will need fresh approval).');
+  return lines.join('\n');
+}
+function handoffText(mode, d) {
+  return summaryLines(mode, d) + '\n\nDecisions JSON:\n```json\n' +
+    JSON.stringify(d, null, 2) + '\n```';
+}
+function safe(fn) {
+  return () => {
+    try { fn(); } catch (e) {
+      showPanel({warn: true, copy: false,
+        title: '⚠️ خطا / Something went wrong',
+        intro: 'این دکمه به خطا خورد؛ متن خطا را برای جارویس بفرست. / Send this error to Jarvis.',
+        text: String((e && e.stack) || e)});
+    }
+  };
+}
+document.getElementById('approve-all').onclick = safe(() => {
+  data.shots.forEach(shot => {
+    const box = shotInput(shot.id);
+    box.checked = true;
+    box.closest('.card').classList.add('approved');
+  });
+  save();
+  document.getElementById('status').textContent +=
+    ' · همه شات‌ها تأیید شدند ✓ / all shots approved';
+});
+document.getElementById('lock').onclick = safe(() => {
+  const d = decisions();
+  const undecided = d.shots.filter(s => !s.approved && !s.change);
+  const changes = d.shots.filter(s => s.change);
+  const missing = [];
+  if (!d.palette) missing.push('پالت رنگ را انتخاب کن (یکی از کارت‌های بالای صفحه) / Pick a palette direction at the top');
+  if (undecided.length) missing.push('این شات‌ها هنوز تیک تأیید ندارند: ' +
+    undecided.map(s => s.name + ' [' + s.id + ']').join('، ') +
+    ' / Approve every shot (or use Approve all)');
+  if (changes.length) missing.push('برای ' + changes.length +
+    ' شات اصلاح نوشته‌ای (' + changes.map(s => s.id).join(', ') +
+    ')؛ قفل نمی‌شود — «ارسال اصلاحات» را بزن. / Change notes exist, so use Send changes instead of Lock');
+  if (missing.length) {
+    missingPanel('🔒 هنوز نمی‌شود قفل کرد / Cannot lock yet', missing, d);
+    return;
+  }
+  showPanel({
+    copy: true, decisions: d, json: JSON.stringify(d, null, 2),
+    title: '✅ استوری‌بورد قفل شد / Storyboard locked',
+    intro: '<span dir="rtl" lang="fa" style="display:block;text-align:right">تولید با همین قرارداد شروع می‌شود. این صفحه خودش به جارویس وصل نیست، پس متن کپی‌شده را در چت پیست کن تا تولید شروع شود.</span>Production starts from this exact contract. This page cannot reach Jarvis by itself, so paste the copied text into the chat.',
+    text: handoffText('lock', d)
+  });
+});
+document.getElementById('send-changes').onclick = safe(() => {
+  const d = decisions();
+  const changes = d.shots.filter(s => s.change);
+  if (!changes.length) {
+    missingPanel('✏️ هنوز اصلاحی نوشته نشده / No change notes yet',
+      ['زیر شاتی که می‌خواهی عوض شود اصلاحت را بنویس، بعد «ارسال اصلاحات» را بزن. اگر همه‌چیز تأیید است، «قفل و شروع تولید» را بزن. / Write a change under a shot first, or lock if everything is approved.'],
+      d);
+    return;
+  }
+  showPanel({
+    copy: true, decisions: d, json: JSON.stringify(d, null, 2),
+    title: '✅ اصلاحات آماده ارسال است / Changes ready to send',
+    intro: '<span dir="rtl" lang="fa" style="display:block;text-align:right">متن زیر خلاصه اصلاحات + JSON تصمیم‌هاست. این صفحه خودش به جارویس وصل نیست، پس متن کپی‌شده را در چت پیست کن تا مستقیم به جارویس برسد و نسخه اصلاح‌شده را دوباره نشانت بدهد؛ تولید هنوز شروع نمی‌شود.</span>Paste the copied text into the chat so it reaches Jarvis directly; production does not start yet.',
+    text: handoffText('changes', d)
+  });
+});
+document.getElementById('export').onclick = safe(() => {
+  const d = decisions();
+  const json = JSON.stringify(d, null, 2);
+  downloadJSON(json);
+  showPanel({
+    copy: true, decisions: d, json: json,
+    title: '📄 تصمیم‌ها (JSON) / Decisions JSON',
+    intro: '<span dir="rtl" lang="fa" style="display:block;text-align:right">فایل JSON دانلود شد و متن هم کپی شد؛ می‌توانی در چت پیستش کنی.</span>The JSON file downloaded and the text was copied; you can paste it into the chat.',
+    text: json
+  });
+});
+function downloadJSON(json) {
+  const blob = new Blob([json], {type: 'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'storyboard-decisions.json';
+  document.body.appendChild(a);
   a.click();
+  a.remove();
+}
+document.getElementById('handoff-copy').onclick = safe(async () => {
+  const copied = await copyText(panelState.text);
+  document.getElementById('handoff-copy-status').textContent = copied
+    ? '✅ کپی شد! در چت برای جارویس پیست کن. / Copied — paste it into the chat to Jarvis.'
+    : '⚠️ Copy failed — متن را دستی انتخاب و کپی کن. / Select and copy the text manually.';
+});
+document.getElementById('handoff-download').onclick = safe(() => {
+  downloadJSON(panelState.json || panelState.text);
+  document.getElementById('handoff-copy-status').textContent =
+    '📄 فایل JSON دانلود شد. / JSON downloaded.';
+});
+document.getElementById('handoff-close').onclick = () => {
+  document.getElementById('handoff').style.display = 'none';
+};
+document.getElementById('handoff-goto').onclick = () => {
+  document.getElementById('handoff').style.display = 'none';
+  if (panelState.gotoEl)
+    panelState.gotoEl.scrollIntoView({behavior: 'smooth', block: 'center'});
 };
 </script></body></html>
 """

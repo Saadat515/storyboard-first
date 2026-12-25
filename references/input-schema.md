@@ -56,9 +56,20 @@ input; run `python3 tests/test_storyboard.py`).
   it will appear; omit or leave empty for none — a missing `text` field
   never breaks rendering), `sound` (voice line, music event, effect),
   `source` (raw footage, generated still, AI loop, hand-built motion).
-- `image`: still path or URL. Relative paths resolve **relative to the
-  input JSON file**, not the folder the script runs from. A missing file
-  prints a warning and the panel shows "Image not found: …" explicitly.
+- `preview_image`: rendered frame of the **planned edit** (typography,
+  palette cards, cutout, layout at delivery aspect, settled moment after
+  entrances) from the same composition production will use. This is the
+  main panel image. Default fidelity L2 (engine still) whenever a render
+  engine exists; L1 static mockup otherwise.
+- `source_image`: raw source still, secondary reference only (small inset
+  on the page). Legacy `image` is accepted as `source_image`.
+- Panel contract: page and sheet prefer `preview_image` and label it
+  "Edit preview — planned look"; with only a source still the panel is
+  labelled "Source still — look not previewed" so the gap is visible,
+  never silent. `panel_kind` (preview/source/none) is derived, exported
+  in decisions, and covered by the shot hash — changing the preview
+  drops stale approvals. Paths resolve **relative to the input JSON
+  file**; a missing file warns and the panel says "Image not found: …".
 - Duration: `duration_frames` or `duration_seconds` (frames win if both
   disagree). Start/end in frames and seconds, total duration and fps are
   derived and shown on the page, the sheet and the locked handoff.
@@ -66,7 +77,7 @@ input; run `python3 tests/test_storyboard.py`).
 ## Legacy aliases (still accepted, normalised away)
 
 `directions` for `palette_directions`; `frames`, `duration_s`, `seconds`
-for duration; `time: "0-5s"` for a duration range; top-level
+for duration; `image` for `source_image`; `time: "0-5s"` for a duration range; top-level
 `width`/`height`/`fps`/`aspect` for `format`.
 
 ## Decisions, versioning, handoff

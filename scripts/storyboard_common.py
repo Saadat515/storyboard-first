@@ -19,7 +19,9 @@ Canonical shape:
     {"id": "hook", "name": "Hook", "framing": "close-up",
      "camera": "slow push-in", "action": "...", "text": "...",
      "sound": "...", "source": "generated still",
-     "image": "stills/hook.jpg",       // relative to this JSON file
+     "preview_image": "preview/hook.jpg", // rendered planned-edit frame (main panel)
+     "source_image": "stills/hook.jpg",  // raw still, secondary reference only
+     // legacy "image" still accepted = source_image
      "duration_frames": 75}
   ]
 }
@@ -37,7 +39,7 @@ from pathlib import Path
 HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 RTL_RE = re.compile(r"[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]")
 SHOT_TEXT_FIELDS = ("framing", "camera", "action", "text", "sound", "source",
-                    "image")
+                    "image", "preview_image", "source_image")
 
 
 class SchemaError(ValueError):
@@ -223,6 +225,15 @@ def _normalise_shots(raw, fmt, warnings):
         entry = {"id": sid, "name": name}
         for field in SHOT_TEXT_FIELDS:
             entry[field] = str(shot.get(field, "") or "")
+        # Preview contract: main panel = rendered planned-edit frame
+        # (preview_image); raw still (source_image, legacy alias image)
+        # is secondary reference only. "image" stays as the panel image
+        # actually shown, for back-compat exports.
+        entry["source_image"] = entry["source_image"] or entry["image"]
+        entry["image"] = entry["preview_image"] or entry["source_image"]
+        entry["panel_kind"] = ("preview" if entry["preview_image"]
+                               else "source" if entry["source_image"]
+                               else "none")
         frames, seconds = _shot_duration(shot, fmt["fps"], where, warnings)
         entry["duration_frames"] = frames
         entry["duration_seconds"] = seconds
@@ -236,7 +247,7 @@ def _normalise_shots(raw, fmt, warnings):
             entry["start_frames"] = entry["end_frames"] = None
             entry["start_seconds"] = entry["end_seconds"] = None
         entry["hash"] = _hash({"format": fmt, "shot": {
-            k: entry[k] for k in ("id", "name") + SHOT_TEXT_FIELDS +
+            k: entry[k] for k in ("id", "name", "panel_kind") + SHOT_TEXT_FIELDS +
             ("duration_frames",)}})
         out.append(entry)
     return out, cursor

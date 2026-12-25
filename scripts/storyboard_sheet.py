@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from storyboard_common import SchemaError, cli_guard, draw_line, load_board, \
-    require_pillow, resolve_image, wrap
+    font_for, require_pillow, resolve_image, wrap
 
 
 def cover_crop(Image, still, panel_w, panel_h):
@@ -139,6 +139,14 @@ def main() -> int:
                     for line in wrap(draw, text, panel_w - 48):
                         draw_line(draw, x + 24, x + panel_w - 24, ly, line)
                         ly += line_h
+            kind_label = ("Edit preview" if shot.get("panel_kind") == "preview"
+                          else "Source still - look not previewed"
+                          if shot.get("panel_kind") == "source"
+                          else "No preview")
+            draw.rectangle([x + 8, row_y + 8, x + 8 + 8 * len(kind_label),
+                            row_y + 34], fill=(0, 0, 0))
+            draw.text((x + 14, row_y + 12), kind_label, fill=(255, 255, 255),
+                      font=font_for(kind_label, 15))
             ly = row_y + panel_h + 8
             for line in shot_lines[i]:
                 draw_line(draw, x + pad, x + panel_w - pad, ly, line)
